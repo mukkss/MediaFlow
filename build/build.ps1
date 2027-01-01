@@ -18,8 +18,17 @@ Write-Host "========================================" -ForegroundColor Cyan
 
 # 1. Pinned Dependencies Verification
 Write-Host "[1/5] Verifying toolchain..." -ForegroundColor Yellow
+if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
+    throw "Go is not installed or not on PATH. Install Go 1.26+ from https://go.dev/dl/"
+}
 $goVer = go version
 Write-Host "Found Go: $goVer"
+if (-not $SkipFrontend) {
+    if (-not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Get-Command npm -ErrorAction SilentlyContinue)) {
+        throw "Node.js/npm is not installed or not on PATH. Install Node.js 18+ from https://nodejs.org/"
+    }
+    Write-Host "Found Node: $(node -v) / npm $(npm -v)"
+}
 
 # 2. Build Svelte Frontend Assets
 if (-not $SkipFrontend) {
@@ -54,13 +63,14 @@ if (-not (Test-Path "$ffmpegDir/ffmpeg.exe")) {
 
 # 5. Compile Inno Setup Package
 Write-Host "[5/5] Checking Inno Setup compiler..." -ForegroundColor Yellow
-$innoPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+$innoCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+$innoPath = if ($innoCmd) { $innoCmd.Source } else { "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
 if (Test-Path $innoPath) {
     Write-Host "Compiling Inno Setup package..." -ForegroundColor Green
     & $innoPath "$RootDir/installer/setup.iss"
     Write-Host "Installer package generated in bin/" -ForegroundColor Green
 } else {
-    Write-Host "Inno Setup compiler (ISCC.exe) not found at default location. When compiling on Windows, run: ISCC installer/setup.iss" -ForegroundColor DarkGray
+    Write-Host "Inno Setup compiler (ISCC.exe) not found on PATH or at default location. Install Inno Setup 6 or run: ISCC installer/setup.iss" -ForegroundColor DarkGray
 }
 
 Write-Host "Build complete!" -ForegroundColor Cyan

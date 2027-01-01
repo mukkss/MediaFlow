@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mukkss/MediaFlow/internal/sysproc"
 )
 
 type probeOutput struct {
@@ -69,6 +71,7 @@ func InspectVideo(ctx context.Context, ffprobeBin string, info *MediaInfo) error
 		"-show_streams",
 		info.Path,
 	)
+	sysproc.HideWindow(cmd)
 
 	out, err := cmd.Output()
 	if err != nil {

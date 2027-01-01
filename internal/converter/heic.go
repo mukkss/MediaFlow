@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mukkss/MediaFlow/internal/detector"
+	"github.com/mukkss/MediaFlow/internal/sysproc"
 )
 
 // HEICConverter decodes HEIC and camera 10-bit HIF files using libheif (or FFmpeg fallback).
@@ -60,6 +61,7 @@ func (h *HEICConverter) Convert(ctx context.Context, sourcePath, destPath string
 	if heifBin != "" {
 		// Use libheif heif-convert: heif-convert -q <quality> <input> <output>
 		cmd := exec.CommandContext(ctx, heifBin, "-q", strconv.Itoa(quality), sourcePath, destPath)
+		sysproc.HideWindow(cmd)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 
@@ -84,6 +86,7 @@ func (h *HEICConverter) Convert(ctx context.Context, sourcePath, destPath string
 		"-q:v", strconv.Itoa(qscale),
 		destPath,
 	)
+	sysproc.HideWindow(cmd)
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

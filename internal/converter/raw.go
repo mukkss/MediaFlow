@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/mukkss/MediaFlow/internal/detector"
+	"github.com/mukkss/MediaFlow/internal/sysproc"
 )
 
 // RAWConverter develops or extracts camera RAW formats (CR2, CR3, NEF, ARW, RAF, DNG) into JPEG.
@@ -80,6 +81,7 @@ func (r *RAWConverter) Convert(ctx context.Context, sourcePath, destPath string,
 	// 3. Fallback to FFmpeg
 	ffmpegBin := FindFFmpegBinary(opts.FFmpegPath)
 	cmd := exec.CommandContext(ctx, ffmpegBin, "-y", "-i", sourcePath, "-q:v", "2", destPath)
+	sysproc.HideWindow(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 
@@ -105,6 +107,7 @@ func (r *RAWConverter) convertWithDcraw(ctx context.Context, bin, source, dest s
 
 	// dcraw_emu -w (camera white balance) -T (output TIFF) -o 1 (sRGB) -O <output> <source>
 	cmd := exec.CommandContext(ctx, bin, "-w", "-T", "-o", "1", "-O", tempTiff, source)
+	sysproc.HideWindow(cmd)
 	if err := cmd.Run(); err != nil {
 		return err
 	}

@@ -54,6 +54,8 @@ type Queue struct {
 	jobsCh        chan *Job
 	activeJobs    map[string]bool
 	jobsMu        sync.Mutex
+	closed        bool
+	closeMu       sync.RWMutex
 	wg            sync.WaitGroup
 	outputManager *output.Manager
 	options       *converter.Options
@@ -94,12 +96,24 @@ func (q *Queue) Start(ctx context.Context) {
 
 // Stop closes the job channel and waits for active conversions to finish.
 func (q *Queue) Stop() {
-	close(q.jobsCh)
+	q.closeMu.Lock()
+	if !q.closed {
+		q.closed = true
+		close(q.jobsCh)
+	}
+	q.closeMu.Unlock()
 	q.wg.Wait()
 }
 
 // Enqueue submits a file path to the processing queue.
 func (q *Queue) Enqueue(ctx context.Context, filePath string) {
+	q.closeMu.RLock()
+	if q.closed {
+		q.closeMu.RUnlock()
+		return
+	}
+	q.closeMu.RUnlock()
+
 	q.jobsMu.Lock()
 	if q.activeJobs[filePath] {
 		q.jobsMu.Unlock()
@@ -130,8 +144,8 @@ func (q *Queue) Enqueue(ctx context.Context, filePath string) {
 		return
 	}
 
-	// 3. If video is MP4, inspect with FFprobe for H.264 / AAC compatibility
-	if info.Format == detector.FormatMP4 {
+	// 3. Inspect videos with FFprobe for stream metadata and MP4 H.264/AAC compatibility
+	if info.Category == detector.CategoryVideo {
 		ffprobeBin := detector.FindFFprobeBinary(q.options.FFprobePath)
 		_ = detector.InspectVideo(ctx, ffprobeBin, info)
 	}
@@ -163,7 +177,7 @@ func (q *Queue) Enqueue(ctx context.Context, filePath string) {
 		return
 	}
 
-	// 6. Submit to workers channel
+	// 6. Submit to workers channel safely against concurrent Stop()
 	job := &Job{
 		SourcePath: filePath,
 		Info:       info,
@@ -172,11 +186,18 @@ func (q *Queue) Enqueue(ctx context.Context, filePath string) {
 	}
 	q.updateJob(job)
 
+	q.closeMu.RLock()
+	if q.closed {
+		q.closeMu.RUnlock()
+		q.releaseJob(filePath)
+		return
+	}
 	select {
 	case q.jobsCh <- job:
 	case <-ctx.Done():
 		q.releaseJob(filePath)
 	}
+	q.closeMu.RUnlock()
 }
 
 func (q *Queue) workerLoop(ctx context.Context, workerID int) {

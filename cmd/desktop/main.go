@@ -3,8 +3,11 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
+	"io/fs"
 	"os"
+	"sync/atomic"
 
 	"github.com/mukkss/MediaFlow/frontend"
 	"github.com/mukkss/MediaFlow/internal/app"
@@ -13,6 +16,11 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
+
+var version = "1.0.0"
+
+//go:embed tray_icon.png
+var trayIcon []byte
 
 func main() {
 	// 1. Load user configuration
@@ -23,12 +31,19 @@ func main() {
 
 	// 2. Initialize structured logger
 	_, _ = logger.Init(cfg.LogLevel)
-	logger.Get().Info("MediaFlow Desktop starting", "input", cfg.InputDir, "workers", cfg.WorkerCount)
+	logger.Get().Info("MediaFlow Desktop starting", "version", version, "input", cfg.InputDir, "workers", cfg.WorkerCount)
 
 	// 3. Initialize engine bridge service
 	service := app.NewAppService(cfg)
 
-	// 4. Initialize Wails Desktop Application
+	// 4. Strip the "dist" prefix from embedded assets so index.html is served at "/"
+	assets, err := fs.Sub(frontend.Assets, "dist")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Fatal asset error: %v\n", err)
+		os.Exit(1)
+	}
+
+	// 5. Initialize Wails Desktop Application
 	wailsApp := application.New(application.Options{
 		Name:        "MediaFlow",
 		Description: "Automatic Camera Media Converter",
@@ -36,7 +51,7 @@ func main() {
 			application.NewService(service),
 		},
 		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(frontend.Assets),
+			Handler: application.AssetFileServerFS(assets),
 		},
 	})
 
@@ -45,7 +60,10 @@ func main() {
 		wailsApp.Event.Emit(event, data)
 	})
 
-	// 5. Create Desktop Window
+	// Track explicit quit so close-to-tray does not block termination
+	var quitting atomic.Bool
+
+	// 6. Create Desktop Window
 	window := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "MediaFlow — Camera Media Converter",
 		Width:     980,
@@ -54,13 +72,17 @@ func main() {
 		MinHeight: 520,
 	})
 
-	// 6. Close-to-Tray: Hide window when user closes it instead of terminating
+	// 7. Close-to-Tray: Cancel close and hide window instead of terminating
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
-		window.Hide()
+		if !quitting.Load() {
+			event.Cancel()
+			window.Hide()
+		}
 	})
 
-	// 7. System Tray (Notification Area)
+	// 8. System Tray (Notification Area)
 	tray := wailsApp.SystemTray.New()
+	tray.SetIcon(trayIcon)
 	tray.SetLabel("MediaFlow")
 
 	trayMenu := wailsApp.NewMenu()
@@ -70,14 +92,28 @@ func main() {
 	})
 	trayMenu.AddSeparator()
 	trayMenu.Add("Open Converted Folder").OnClick(func(ctx *application.Context) {
-		_ = service.OpenFolder(cfg.EffectiveOutputDir())
+		currentCfg := service.GetConfig()
+		if currentCfg == nil {
+			return
+		}
+		_ = service.OpenFolder(currentCfg.EffectiveOutputDir())
 	})
 	trayMenu.AddSeparator()
 	trayMenu.Add("Quit MediaFlow").OnClick(func(ctx *application.Context) {
+		quitting.Store(true)
 		_ = service.Stop()
 		wailsApp.Quit()
 	})
 	tray.SetMenu(trayMenu)
+
+	tray.OnClick(func() {
+		if window.IsVisible() {
+			window.Hide()
+		} else {
+			window.Show()
+			window.Focus()
+		}
+	})
 
 	// Auto-start monitoring if input directory is configured
 	if cfg.InputDir != "" {
@@ -87,5 +123,6 @@ func main() {
 	// Run desktop application loop
 	if err := wailsApp.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Fatal desktop error: %v\n", err)
+		os.Exit(1)
 	}
 }

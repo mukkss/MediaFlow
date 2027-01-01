@@ -60,25 +60,30 @@ func (s *AppService) IsMonitoring() bool {
 // Start activates folder monitoring and the conversion worker pool.
 func (s *AppService) Start() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	if s.isMonitoring {
+		s.mu.Unlock()
 		return nil
 	}
 
 	if s.cfg.InputDir == "" {
+		s.mu.Unlock()
 		return fmt.Errorf("please select an input directory to monitor")
 	}
 
 	if _, err := os.Stat(s.cfg.InputDir); os.IsNotExist(err) {
-		return fmt.Errorf("input directory does not exist: %s", s.cfg.InputDir)
+		inputDir := s.cfg.InputDir
+		s.mu.Unlock()
+		return fmt.Errorf("input directory does not exist: %s", inputDir)
 	}
 
-	s.ctx, s.cancel = context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	s.ctx, s.cancel = ctx, cancel
 
+	inputDir := s.cfg.InputDir
 	effectiveOut := s.cfg.EffectiveOutputDir()
-	s.outMgr = output.NewManager(s.cfg.InputDir, effectiveOut)
-	s.outMgr.CleanStaleTemps()
+	outMgr := output.NewManager(inputDir, effectiveOut)
+	outMgr.CleanStaleTemps()
+	s.outMgr = outMgr
 
 	opts := &converter.Options{
 		VideoCRF:     s.cfg.VideoCRF,
@@ -89,66 +94,69 @@ func (s *AppService) Start() error {
 		FFprobePath:  s.cfg.FFprobePath,
 	}
 
-	s.q = queue.NewQueue(s.cfg.WorkerCount, s.outMgr, opts, func(job *queue.Job) {
+	q := queue.NewQueue(s.cfg.WorkerCount, outMgr, opts, func(job *queue.Job) {
 		s.recordJob(job)
-		if s.onEvent != nil {
-			s.onEvent("job_update", job)
-			s.onEvent("stats_update", s.q.GetStats())
-		}
+		s.emitEvent("job_update", job)
+		s.emitEvent("stats_update", s.GetStats())
 	})
-	s.q.Start(s.ctx)
+	s.q = q
+	q.Start(ctx)
 
 	onFile := func(path string) {
-		s.q.Enqueue(s.ctx, path)
+		q.Enqueue(ctx, path)
 	}
 
-	var err error
-	s.watcher, err = watcher.NewWatcher(s.cfg.InputDir, effectiveOut, s.cfg.StabilityIntervalMs, s.cfg.StabilityRequiredChecks, onFile)
+	w, err := watcher.NewWatcher(inputDir, effectiveOut, s.cfg.StabilityIntervalMs, s.cfg.StabilityRequiredChecks, onFile)
 	if err != nil {
-		s.cancel()
-		s.q.Stop()
+		s.mu.Unlock()
+		cancel()
+		q.Stop()
 		return fmt.Errorf("failed to start filesystem watcher: %w", err)
 	}
+	s.watcher = w
 
-	if err := s.watcher.Start(s.ctx); err != nil {
-		s.cancel()
-		s.q.Stop()
+	if err := w.Start(ctx); err != nil {
+		s.mu.Unlock()
+		cancel()
+		q.Stop()
 		return fmt.Errorf("failed to watch directory: %w", err)
 	}
 
-	s.scanner = watcher.NewScanner(s.cfg.InputDir, effectiveOut, s.cfg.ScanIntervalSeconds, onFile)
-	go s.scanner.Start(s.ctx)
+	sc := watcher.NewScanner(inputDir, effectiveOut, s.cfg.ScanIntervalSeconds, onFile)
+	s.scanner = sc
+	go sc.Start(ctx)
 
 	s.isMonitoring = true
-	logger.Get().Info("AppService: Monitoring started", "input", s.cfg.InputDir, "output", effectiveOut)
-	if s.onEvent != nil {
-		s.onEvent("monitoring_state", true)
-	}
+	s.mu.Unlock()
+
+	logger.Get().Info("AppService: Monitoring started", "input", inputDir, "output", effectiveOut)
+	s.emitEvent("monitoring_state", true)
 	return nil
 }
 
 // Stop stops the watcher, scanner, and drains in-flight jobs.
 func (s *AppService) Stop() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	if !s.isMonitoring {
+		s.mu.Unlock()
 		return nil
 	}
 
-	if s.cancel != nil {
-		s.cancel()
-	}
-
-	if s.q != nil {
-		s.q.Stop()
-	}
-
+	cancel := s.cancel
+	q := s.q
 	s.isMonitoring = false
-	logger.Get().Info("AppService: Monitoring stopped")
-	if s.onEvent != nil {
-		s.onEvent("monitoring_state", false)
+	s.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
 	}
+
+	if q != nil {
+		q.Stop()
+	}
+
+	logger.Get().Info("AppService: Monitoring stopped")
+	s.emitEvent("monitoring_state", false)
 	return nil
 }
 
@@ -161,15 +169,30 @@ func (s *AppService) GetConfig() *config.Config {
 
 // UpdateConfig applies and persists new configuration settings.
 func (s *AppService) UpdateConfig(newCfg *config.Config) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if newCfg == nil {
+		return fmt.Errorf("configuration cannot be nil")
+	}
 
+	s.mu.Lock()
 	newCfg.Validate()
 	s.cfg = newCfg
-	_ = s.cfg.Save()
+	s.mu.Unlock()
 
-	logger.Get().Info("AppService: Config updated", "input", s.cfg.InputDir, "workers", s.cfg.WorkerCount)
+	if err := newCfg.Save(); err != nil {
+		return fmt.Errorf("failed to save config: %w", err)
+	}
+
+	logger.Get().Info("AppService: Config updated", "input", newCfg.InputDir, "workers", newCfg.WorkerCount)
 	return nil
+}
+
+func (s *AppService) emitEvent(event string, data any) {
+	s.mu.RLock()
+	fn := s.onEvent
+	s.mu.RUnlock()
+	if fn != nil {
+		fn(event, data)
+	}
 }
 
 // GetStats returns current conversion counters.
@@ -213,10 +236,20 @@ func (s *AppService) recordJob(job *queue.Job) {
 // OpenFolder opens a folder in the native file explorer.
 func (s *AppService) OpenFolder(path string) error {
 	if path == "" {
-		path = s.cfg.EffectiveOutputDir()
+		s.mu.RLock()
+		if s.cfg != nil {
+			path = s.cfg.EffectiveOutputDir()
+		}
+		s.mu.RUnlock()
 	}
 
-	_ = os.MkdirAll(path, 0755)
+	if path == "" {
+		return fmt.Errorf("no output folder is configured yet")
+	}
+
+	if err := os.MkdirAll(path, 0755); err != nil {
+		return fmt.Errorf("failed to create folder %s: %w", path, err)
+	}
 
 	var cmd *exec.Cmd
 	switch runtime.GOOS {

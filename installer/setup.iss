@@ -43,11 +43,11 @@ Name: "autostart"; Description: "Automatically launch MediaFlow on Windows start
 Source: "..\bin\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 
 ; Bundled FFmpeg & FFprobe (LGPL static build)
-Source: "..\resources\ffmpeg\ffmpeg.exe"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion external; Flags: skipifsourcedoesntexist
-Source: "..\resources\ffmpeg\ffprobe.exe"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion external; Flags: skipifsourcedoesntexist
+Source: "..\resources\ffmpeg\ffmpeg.exe"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion external skipifsourcedoesntexist
+Source: "..\resources\ffmpeg\ffprobe.exe"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion external skipifsourcedoesntexist
 
 ; Codec dependencies (LibRaw / libheif components)
-Source: "..\resources\codecs\*"; DestDir: "{app}\codecs"; Flags: ignoreversion recursesubdirs createallsubdirs external; Flags: skipifsourcedoesntexist
+Source: "..\resources\codecs\*"; DestDir: "{app}\codecs"; Flags: ignoreversion recursesubdirs createallsubdirs external skipifsourcedoesntexist
 
 ; License documentation and notices
 Source: "..\resources\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs

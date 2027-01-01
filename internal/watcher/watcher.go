@@ -74,15 +74,13 @@ func (w *Watcher) Start(ctx context.Context) error {
 func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 	path := event.Name
 
-	// Ignore output folder and hidden paths
-	cleanPath, _ := filepath.Abs(path)
-	cleanOutput, _ := filepath.Abs(w.outputDir)
-	if cleanPath == cleanOutput || strings.HasPrefix(cleanPath, cleanOutput+string(filepath.Separator)) {
+	// Ignore output folder and hidden/temp paths
+	if isSameOrSubPath(path, w.outputDir) {
 		return
 	}
 
 	base := filepath.Base(path)
-	if strings.HasPrefix(base, ".") || strings.HasSuffix(base, ".tmp") || strings.EqualFold(base, "Converted") {
+	if isTempFileName(base) || strings.EqualFold(base, "Converted") {
 		return
 	}
 
@@ -118,15 +116,12 @@ func (w *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 }
 
 func (w *Watcher) watchRecursively(root string) error {
-	cleanOutput, _ := filepath.Abs(w.outputDir)
-
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 		if d.IsDir() {
-			absPath, _ := filepath.Abs(path)
-			if absPath == cleanOutput || strings.HasPrefix(absPath, cleanOutput+string(filepath.Separator)) {
+			if isSameOrSubPath(path, w.outputDir) {
 				return filepath.SkipDir
 			}
 			if strings.HasPrefix(d.Name(), ".") || strings.EqualFold(d.Name(), "Converted") {

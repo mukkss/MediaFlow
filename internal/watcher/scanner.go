@@ -55,18 +55,15 @@ func (s *Scanner) ScanOnce() {
 		return
 	}
 
-	cleanInput, _ := filepath.Abs(s.inputDir)
-	cleanOutput, _ := filepath.Abs(s.outputDir)
+	cleanInput := normalizePathForCompare(s.inputDir)
 
 	_ = filepath.WalkDir(s.inputDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 
-		absPath, _ := filepath.Abs(path)
-
 		// Ignore output directory and subdirectories
-		if absPath == cleanOutput || strings.HasPrefix(absPath, cleanOutput+string(filepath.Separator)) {
+		if isSameOrSubPath(path, s.outputDir) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -84,12 +81,12 @@ func (s *Scanner) ScanOnce() {
 
 		// Ignore temp or hidden files
 		name := d.Name()
-		if strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".tmp") {
+		if isTempFileName(name) {
 			return nil
 		}
 
 		// Don't scan the root folder as a file
-		if absPath == cleanInput {
+		if normalizePathForCompare(path) == cleanInput {
 			return nil
 		}
 
