@@ -4,15 +4,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+var tempSeq atomic.Uint64
 
 // Manager handles file naming, nested paths, atomic moves, and collisions.
 type Manager struct {
 	inputDir  string
 	outputDir string
+	reserved  map[string]bool
 	mu        sync.Mutex
 }
 
@@ -24,7 +29,16 @@ func NewManager(inputDir, outputDir string) *Manager {
 	return &Manager{
 		inputDir:  inputDir,
 		outputDir: outputDir,
+		reserved:  make(map[string]bool),
 	}
+}
+
+func normalizeTargetKey(p string) string {
+	cleaned := filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(cleaned)
+	}
+	return cleaned
 }
 
 // TargetExtension returns the target extension for a converted media category.
@@ -71,28 +85,37 @@ func (m *Manager) ResolveTargetPath(sourcePath string, isImage bool, avoidCollis
 	// Collision avoidance: DSC_001.mp4 -> DSC_001_1.mp4 -> DSC_001_2.mp4
 	counter := 1
 	for {
-		if _, err := os.Stat(finalPath); os.IsNotExist(err) {
+		_, statErr := os.Stat(finalPath)
+		inFlight := m.reserved[normalizeTargetKey(finalPath)]
+		if os.IsNotExist(statErr) && !inFlight {
 			break
 		}
 		targetFileName = fmt.Sprintf("%s_%d%s", baseName, counter, targetExt)
 		finalPath = filepath.Join(targetDir, targetFileName)
 		counter++
 	}
+	m.reserved[normalizeTargetKey(finalPath)] = true
 
 	return finalPath
 }
 
-// TempPathFor returns a temporary staging file path preserving destination extension.
+// TempPathFor returns a unique temporary staging file path preserving destination extension.
 func (m *Manager) TempPathFor(finalPath string) string {
 	dir := filepath.Dir(finalPath)
 	ext := filepath.Ext(finalPath)
 	base := strings.TrimSuffix(filepath.Base(finalPath), ext)
-	tempName := fmt.Sprintf(".%s.%d_%d.tmp%s", base, os.Getpid(), time.Now().UnixNano(), ext)
+	seq := tempSeq.Add(1)
+	tempName := fmt.Sprintf(".%s.%d_%d_%d.tmp%s", base, os.Getpid(), time.Now().UnixNano(), seq, ext)
 	return filepath.Join(dir, tempName)
 }
 
 // Finalize moves the temp file to finalPath atomically after verification.
 func (m *Manager) Finalize(tempPath, finalPath string) error {
+	defer func() {
+		m.mu.Lock()
+		delete(m.reserved, normalizeTargetKey(finalPath))
+		m.mu.Unlock()
+	}()
 	fi, err := os.Stat(tempPath)
 	if err != nil {
 		return fmt.Errorf("temporary file missing before finalization: %w", err)
