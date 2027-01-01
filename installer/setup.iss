@@ -2,7 +2,7 @@
 ; Pinned Target: Windows 10 / Windows 11 (64-bit)
 
 #define MyAppName "MediaFlow"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "MediaFlow Open Source Project"
 #define MyAppURL "https://github.com/mukkss/MediaFlow"
 #define MyAppExeName "MediaFlow.exe"

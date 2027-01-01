@@ -1,7 +1,7 @@
 # MediaFlow Windows Build & Packaging Script
 # Requires: PowerShell 5.1+, Go 1.26+, Node.js 18+, Inno Setup 6+
 Param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.0.1",
     [string]$FFmpegRelease = "7.1",
     [switch]$SkipFrontend = $false
 )

@@ -389,7 +389,7 @@
           <li><strong>Originals</strong>: Always left untouched</li>
         </ul>
         <div style="font-size: 12px; color: #64748b;">
-          MediaFlow v1.0.0 • Go & Wails v3 Desktop Runtime
+          MediaFlow v1.0.1 • Go & Wails v3 Desktop Runtime
         </div>
       </div>
     {/if}

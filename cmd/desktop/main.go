@@ -17,7 +17,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-var version = "1.0.0"
+var version = "1.0.1"
 
 //go:embed tray_icon.png
 var trayIcon []byte

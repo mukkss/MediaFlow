@@ -17,7 +17,7 @@ import (
 	"github.com/mukkss/MediaFlow/internal/watcher"
 )
 
-var version = "1.0.0"
+var version = "1.0.1"
 
 func main() {
 	inputFlag := flag.String("input", "", "Directory to monitor for camera media")
