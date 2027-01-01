@@ -1,0 +1,99 @@
+name: Release Windows Build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach assets to (e.g. v1.0.1)"
+        required: true
+        default: "v1.0.1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            "${{ inputs.tag }}"
+          } else {
+            "${{ github.ref_name }}"
+          }
+          $ver = $tag.TrimStart("v")
+          "TAG_NAME=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+
+      - name: Build Svelte frontend
+        shell: pwsh
+        run: |
+          Set-Location frontend
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Run Go tests
+        shell: pwsh
+        run: go test -v ./...
+
+      - name: Download BtbN LGPL FFmpeg 7.1
+        shell: pwsh
+        run: |
+          $ffmpegUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-lgpl-7.1.zip"
+          $zipPath = "$env:TEMP\ffmpeg-lgpl.zip"
+          $extractDir = "$env:TEMP\ffmpeg-extract"
+          Invoke-WebRequest -Uri $ffmpegUrl -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          New-Item -ItemType Directory -Path "resources/ffmpeg" -Force | Out-Null
+          $binDir = Get-ChildItem -Path $extractDir -Recurse -Directory -Filter "bin" | Select-Object -First 1
+          Copy-Item "$($binDir.FullName)\ffmpeg.exe" "resources/ffmpeg/ffmpeg.exe" -Force
+          Copy-Item "$($binDir.FullName)\ffprobe.exe" "resources/ffmpeg/ffprobe.exe" -Force
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") -and -not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build MediaFlow.exe and Installer
+        shell: pwsh
+        run: .\build\build.ps1 -Version $env:APP_VERSION -SkipFrontend
+
+      - name: Create portable Windows zip bundle
+        shell: pwsh
+        run: |
+          $bundleDir = "bin/MediaFlow_bundle"
+          New-Item -ItemType Directory -Path $bundleDir -Force | Out-Null
+          Copy-Item "bin/MediaFlow.exe" "$bundleDir/MediaFlow.exe" -Force
+          Copy-Item "resources/ffmpeg/ffmpeg.exe" "$bundleDir/ffmpeg.exe" -Force
+          Copy-Item "resources/ffmpeg/ffprobe.exe" "$bundleDir/ffprobe.exe" -Force
+          Copy-Item "resources/licenses" "$bundleDir/licenses" -Recurse -Force
+          Compress-Archive -Path "$bundleDir/*" -DestinationPath "bin/MediaFlow-$($env:TAG_NAME)-windows-x64.zip" -Force
+
+      - name: Upload assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          files: |
+            bin/MediaFlow.exe
+            bin/MediaFlow_Setup_*.exe
+            bin/MediaFlow-*-windows-x64.zip
