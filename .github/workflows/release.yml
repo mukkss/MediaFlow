@@ -54,10 +54,10 @@ jobs:
         shell: pwsh
         run: go test -v ./...
 
-      - name: Download BtbN LGPL FFmpeg 7.1
+      - name: Download BtbN LGPL FFmpeg
         shell: pwsh
         run: |
-          $ffmpegUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-lgpl-7.1.zip"
+          $ffmpegUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip"
           $zipPath = "$env:TEMP\ffmpeg-lgpl.zip"
           $extractDir = "$env:TEMP\ffmpeg-extract"
           Invoke-WebRequest -Uri $ffmpegUrl -OutFile $zipPath
